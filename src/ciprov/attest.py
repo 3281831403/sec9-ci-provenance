@@ -18,7 +18,7 @@ MAX_LEVEL = 4
 
 _LOWER = set(string.ascii_lowercase)
 _DIGITS = set(string.digits)
-_HEX = set("0123456789abcdefABCDEF")
+_HEX = set("0123456789abcdef")
 _ID = set(string.ascii_lowercase + string.digits + "-")
 
 
@@ -26,7 +26,7 @@ def _digest(text):
     if not isinstance(text, str) or not text.startswith("sha256:"):
         raise ValueError("digests use sha256")
     body = text[len("sha256:") :]
-    if len(body) < DIGEST_BYTES:
+    if len(body) != DIGEST_BYTES:
         raise ValueError("sha256 digests are sixty-four characters")
     if any(char not in _HEX for char in body):
         raise ValueError("digests must be lowercase hex")
@@ -39,11 +39,11 @@ def parse_digest(text):
 
 
 def _part(text, what):
-    if not isinstance(text, str) or not 2 <= len(text) <= 16:
+    if not isinstance(text, str) or not 3 <= len(text) <= 16:
         raise ValueError("%s must be three to sixteen characters" % what)
     if text[0] not in _LOWER:
         raise ValueError("%s must start with a letter" % what)
-    if text[0] == "-":
+    if text[-1] == "-":
         raise ValueError("%s may not end with a dash" % what)
     if any(char not in _ID for char in text):
         raise ValueError("%s characters are not allowed" % what)
@@ -77,13 +77,13 @@ def parse_attestation(raw):
     for item in raw_materials:
         digest = _digest(item)["digest"]
         if digest in materials:
-            continue
+            raise ValueError("materials must not repeat")
         materials.append(digest)
     built_at = raw.get("built_at")
     if isinstance(built_at, bool) or not isinstance(built_at, int) or not 1 <= built_at:
         raise ValueError("build time must be a positive timestamp")
     level = raw.get("level")
-    if isinstance(level, bool) or not isinstance(level, int) or not 1 <= level <= MAX_LEVEL + 1:
+    if isinstance(level, bool) or not isinstance(level, int) or not 1 <= level <= MAX_LEVEL:
         raise ValueError("levels run from one to four")
     signature = raw.get("signature")
     if not isinstance(signature, str) or len(signature) != 64:
@@ -113,7 +113,7 @@ def parse_policy(raw):
     for item in raw_builders:
         builder = parse_builder(item)["builder"]
         if builder in builders:
-            continue
+            raise ValueError("policy builders must not repeat")
         builders.append(builder)
     min_level = raw.get("min_level")
     if isinstance(min_level, bool) or not isinstance(min_level, int) or not 1 <= min_level <= MAX_LEVEL:
@@ -143,13 +143,13 @@ def verify_chain(policy, attestation, digest, now):
         raise ValueError("now must be a positive timestamp")
     if attestation["builder"] not in policy["builders"]:
         return {"valid": False, "reason": "builder"}
-    if attestation["level"] <= policy["min_level"]:
+    if attestation["level"] < policy["min_level"]:
         return {"valid": False, "reason": "level"}
-    if attestation["built_at"] > now or now - attestation["built_at"] >= policy["max_age"]:
+    if attestation["built_at"] > now or now - attestation["built_at"] > policy["max_age"]:
         return {"valid": False, "reason": "age"}
     if attestation["subject"] != expected:
         return {"valid": False, "reason": "subject"}
-    if expected in attestation["materials"]:
+    if attestation["subject"] in attestation["materials"]:
         return {"valid": False, "reason": "materials"}
     return {"valid": True, "reason": "ok"}
 
@@ -182,7 +182,7 @@ def advance_check(session, stage, payload=None):
         raise ValueError("unknown stage")
     current = STAGES.index(session["stage"])
     target = STAGES.index(stage)
-    if target > current + 1:
+    if target != current + 1:
         raise ValueError("check stages advance one step at a time")
     state = copy.deepcopy(session)
     if payload is not None:
